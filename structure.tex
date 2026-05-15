@@ -1,0 +1,188 @@
+% ============================================================
+%  structure.tex  –  Közös preambulum és stílus-definíciók
+%  Ide kerülnek a csomagok, színek, listing-stílusok,
+%  egyéni parancsok.  Ezt a fájlt a main.tex tölti be.
+% ============================================================
+
+% ── Encoding & language ──────────────────────────────────────
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[magyar]{babel}
+
+% ── Typography ───────────────────────────────────────────────
+\usepackage{lmodern}
+\usepackage{microtype}
+
+% ── Page geometry ────────────────────────────────────────────
+\usepackage[
+  a4paper,
+  top=2.5cm, bottom=2.5cm,
+  left=3.5cm, right=2.5cm,  % bal oldal kötéshez igazítva
+  headheight=15pt
+]{geometry}
+
+% ── Header / footer ──────────────────────────────────────────
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\itshape\leftmark}   % fejezet neve
+\fancyhead[R]{\small\thepage}            % oldalszám jobbra
+\fancyfoot{}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\chaptermark}[1]{%
+  \markboth{\thechapter.\ #1}{}}
+
+% ── Chapter style (compact, no blank page before chapter) ────
+\usepackage{titlesec}
+\titleformat{\chapter}[display]
+  {\normalfont\Large\bfseries}
+  {\chaptertitlename\ \thechapter}
+  {10pt}
+  {\Huge}
+\titlespacing*{\chapter}{0pt}{20pt}{30pt}
+
+% ── Mathematics ──────────────────────────────────────────────
+\usepackage{amsmath}
+\usepackage{amssymb}
+
+% ── Tables ───────────────────────────────────────────────────
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{makecell}
+
+% ── Figures ──────────────────────────────────────────────────
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[font=small, labelfont=bf, labelsep=period]{caption}
+
+% ── Code listings ────────────────────────────────────────────
+\usepackage{listings}
+\usepackage{xcolor}
+
+\definecolor{codegreen} {rgb}{0,0.45,0}
+\definecolor{codegray}  {rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.4,0,0.6}
+\definecolor{backcolour}{rgb}{0.97,0.97,0.97}
+\definecolor{framecolor}{rgb}{0.75,0.75,0.75}
+\definecolor{quoteblue} {rgb}{0.96,0.97,1.0}
+
+%% JSON language
+\lstdefinelanguage{json}{
+  basicstyle=\ttfamily\footnotesize,
+  string=[s]{"}{"},
+  stringstyle=\color{codegreen},
+  comment=[l]{//},
+  commentstyle=\color{codegray}\itshape,
+  literate=
+    *{:}{{{\color{codepurple}{:}}}}{1}
+     {\{}{{{\color{black}{\{}}}}{1}
+     {\}}{{{\color{black}{\}}}}}{1}
+     {[}{{{\color{black}{[}}}}{1}
+     {]}{{{\color{black}{]}}}}{1},
+}
+
+\lstdefinestyle{jsonstyle}{
+  language=json,
+  backgroundcolor=\color{backcolour},
+  breaklines=true,
+  frame=single, framerule=0.4pt, rulecolor=\color{framecolor},
+  numbers=left, numberstyle=\tiny\color{codegray}, numbersep=6pt,
+  keepspaces=true, showstringspaces=false,
+  xleftmargin=1.5em, xrightmargin=0.5em,
+}
+
+\lstdefinestyle{pythonstyle}{
+  language=Python,
+  backgroundcolor=\color{backcolour},
+  commentstyle=\color{codegreen},
+  keywordstyle=\color{codepurple}\bfseries,
+  stringstyle=\color{codegreen!70!black},
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  keepspaces=true,
+  numbers=left, numberstyle=\tiny\color{codegray}, numbersep=6pt,
+  showstringspaces=false,
+  tabsize=4,
+  frame=single, framerule=0.4pt, rulecolor=\color{framecolor},
+  xleftmargin=1.5em,
+}
+
+\lstdefinestyle{shellstyle}{
+  backgroundcolor=\color{backcolour},
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single, framerule=0.4pt, rulecolor=\color{framecolor},
+  keepspaces=true, showstringspaces=false,
+  xleftmargin=1em,
+}
+
+\lstdefinestyle{quotestyle}{
+  backgroundcolor=\color{quoteblue},
+  basicstyle=\ttfamily\footnotesize,
+  breaklines=true,
+  frame=single, framerule=0.4pt, rulecolor=\color{blue!25},
+  keepspaces=true, showstringspaces=false,
+  xleftmargin=1em, xrightmargin=0.5em,
+}
+
+\lstset{style=pythonstyle}   % alapértelmezett stílus
+
+% listing-lista cím
+\renewcommand{\lstlistlistingname}{Kódlisták jegyzéke}
+\renewcommand{\lstlistingname}{Kódrészlet}
+
+% ── Framed info/note boxes ───────────────────────────────────
+\usepackage{mdframed}
+
+\newmdenv[
+  backgroundcolor=blue!4,
+  linecolor=blue!30, linewidth=0.6pt,
+  innerleftmargin=10pt, innerrightmargin=10pt,
+  innertopmargin=7pt,  innerbottommargin=7pt,
+  skipabove=10pt, skipbelow=6pt,
+]{infobox}
+
+\newmdenv[
+  backgroundcolor=gray!6,
+  linecolor=gray!45, linewidth=0.6pt,
+  innerleftmargin=10pt, innerrightmargin=10pt,
+  innertopmargin=7pt,  innerbottommargin=7pt,
+  skipabove=10pt, skipbelow=6pt,
+]{graybox}
+
+\newmdenv[
+  backgroundcolor=gray!7,
+  linecolor=gray!50, linewidth=0.5pt,
+  innerleftmargin=8pt, innerrightmargin=8pt,
+  innertopmargin=4pt,  innerbottommargin=4pt,
+  skipabove=8pt, skipbelow=4pt,
+]{cmdbox}
+
+% ── Hyperlinks ───────────────────────────────────────────────
+\usepackage[
+  colorlinks=true,
+  linkcolor=black,
+  urlcolor=blue!60!black,
+  citecolor=black,
+  pdftitle={Gépjárműkár-felmérési rendszer értékelése nagy nyelvi modellek segítségével},
+  pdfauthor={},
+  pdfsubject={Államvizsga-dolgozat},
+]{hyperref}
+
+% ── Spacing & paragraph ──────────────────────────────────────
+\usepackage{parskip}
+\usepackage{setspace}
+\onehalfspacing
+
+% ── Custom column types ──────────────────────────────────────
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+\newcolumntype{R}[1]{>{\raggedleft\arraybackslash}p{#1}}
+
+% ── Convenience commands ─────────────────────────────────────
+\newcommand{\code}[1]{\texttt{#1}}   % \code{variable_name}
+\newcommand{\GT}{\mathit{GT}}
+\newcommand{\AI}{\mathit{AI}}

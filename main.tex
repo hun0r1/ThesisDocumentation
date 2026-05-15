@@ -1,0 +1,52 @@
+% ============================================================
+%  main.tex  –  Gépjárműkár-felmérési rendszer értékelése
+%               nagy nyelvi modellek segítségével
+%  Compiler : pdfLaTeX (UTF-8)
+%  Structure: main.tex -> structure.tex -> chapters/
+% ============================================================
+\documentclass[12pt,a4paper]{report}
+\input{structure}
+\usepackage{fontspec}
+\begin{document}
+
+% ── Fedőlap ──────────────────────────────────────────────────
+\begin{titlepage}
+  \centering
+  \vspace*{2.5cm}
+  {\LARGE\bfseries Gépjárműkár-felmérési rendszer értékelése\\[0.4em]
+   nagy nyelvi modellek segítségével\par}
+  \vspace{1cm}
+  \rule{\textwidth}{0.5pt}
+  \vspace{0.8cm}
+
+  {\large Államvizsga-dolgozat\par}
+  \vspace{2cm}
+
+  {\normalsize\itshape Készítette:\par}
+  \vspace{0.3cm}
+  {\large Kakucs Hunor-Attila\par}
+  \vspace{0.5cm}
+  {\normalsize Sapientia Hungarian University of Transylvania\\[0.2em]
+               Informatika\\[0.2em]
+               \the\year\par}
+  \vfill
+  {\small \today\par}
+\end{titlepage}
+
+% ── Front matter ─────────────────────────────────────────────
+\pagenumbering{roman}
+\tableofcontents
+\listoftables
+\lstlistoflistings
+\clearpage
+\pagenumbering{arabic}
+
+% ── Chapters ─────────────────────────────────────────────────
+\include{chapters/01_bevezetes}
+\include{chapters/02_szakirodalom}
+\include{chapters/03_modszertan}
+\include{chapters/04_szoftver}
+\include{chapters/05_eredmenyek}
+\include{chapters/06_osszegzes}
+
+\end{document}

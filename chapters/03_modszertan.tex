@@ -1,0 +1,1779 @@
+% ============================================================
+%  chapters/03_modszertan.tex  –  3. fejezet: Módszertan
+% ============================================================
+\chapter{Módszertan}
+\label{ch:modszertan}
+
+% ── 3.1 ─────────────────────────────────────────────────────
+\section{Adathalmaz}
+
+
+\section{Adathalmaz}
+
+A kutatáshoz használt adathalmazt manuálisan, illetve Python-szkripttel gyűjtöttem össze
+nyilvánosan elérhető online forrásokból. Az adatgyűjtés célja egy olyan reprezentatív
+készlet összeállítása volt, amely valós baleseti körülmények között keletkezett
+járműkárokat tartalmaz, változatos márkákkal, modellekkel, kárképekkel és ütközési
+típusokkal.
+
+% ── Stat callout: négy kiemelt mutató ───────────────────────
+\bigskip
+\noindent
+\setlength{\tabcolsep}{0pt}%
+\renewcommand{\arraystretch}{1}%
+\begin{tabular}{|>{\centering\arraybackslash}p{3.2cm}
+		|>{\centering\arraybackslash}p{3.2cm}
+		|>{\centering\arraybackslash}p{3.2cm}
+		|>{\centering\arraybackslash}p{3.2cm}|}
+	\hline
+	\rule{0pt}{1.1cm}%
+	{\sffamily\Large\bfseries $\sim$1\,100}  &
+	{\sffamily\Large\bfseries 10+}           &
+	{\sffamily\Large\bfseries $\sim$400}     &
+	{\sffamily\Large\bfseries 91}            \\[2pt]
+	{\sffamily\small Jármű összesen}         &
+	{\sffamily\small Kép járművenként}       &
+	{\sffamily\small Teljes Ground truth JSON} &
+	{\sffamily\small Kanonikus alkatrészcsoport} \\[6pt]
+	\hline
+\end{tabular}%
+\setlength{\tabcolsep}{6pt}%
+\renewcommand{\arraystretch}{1}%
+\bigskip
+
+% ── 3.1.1 ───────────────────────────────────────────────────
+\subsection{Adatforrások}
+
+Az adathalmaz három fő forrásból áll össze, amelyek eltérő típusú és részletességű
+információt biztosítanak:
+
+\begin{table}[ht]
+	\centering
+	\caption{Az adathalmaz forrásai}
+	\label{tab:adatforrasok}
+	\begin{tabular}{L{3.8cm} L{4cm} L{4.5cm} C{1.5cm}}
+		\toprule
+		\textbf{Forrás} & \textbf{Típus} & \textbf{Tartalom} & \textbf{GT elérhető} \\
+		\midrule
+		eCarsTrade
+		& Európai sérült jármű aukciós platform
+		& Képek + részletes kárleírás, becsült javítási költség
+		& Igen \\[6pt]
+		Totalcar.hu
+		& Magyar autós magazin -- esettanulmányok
+		& Képek + újságcikk formátumú kárjelentés,
+		HUF-ban megadott javítási költség
+		& Igen \\[6pt]
+		Egyéb aukciós oldalak \newline(\texttt{raw2k}, \texttt{sca\_auction})
+		& Salvage aukciók, hirdetési portálok
+		& Képek, rövid kárleírás vagy csak cím
+		& Részleges \\
+		\bottomrule
+	\end{tabular}
+\end{table}
+
+Az eCarsTrade és a Totalcar.hu forrásokból származó járművek rendelkeznek a
+legteljesebb ground truth adatokkal, mivel ezek részletes kárjelentést,
+alkatrészlistát és javítási költségbecslést is tartalmaznak. Az egyéb aukciós
+forrásokból származó járművekhez is rugalmas kárjelentés volt felhasználva.
+
+\begin{infobox}
+	\textbf{Megjegyzés az adatgyűjtésről}
+	\begin{itemize}
+		\item Az adatok kizárólag nyilvánosan elérhető weboldalakról származnak.
+		\item Személyes adatok (rendszámok, tulajdonosok) az adathalmazból eltávolításra
+		kerültek.
+		\item A Totalcar.hu cikkek magyar nyelvű forrásból kerültek feldolgozásra -- a
+		ground truth JSON-ok egységesen angol nyelven készültek.
+		\item Az eCarsTrade adatok európai (főként belga, német, holland) piacról
+		származnak -- az árak EUR-ban értendők.
+	\end{itemize}
+\end{infobox}
+
+% ── 3.1.2 ───────────────────────────────────────────────────
+\subsection{Az adathalmaz szerkezete}
+
+Az adathalmaz egységes mappastruktúrában van szervezve. Minden jármű egy önálló
+mappában található, amelynek neve az eredeti forrásból származó járműnevet és egyedi
+azonosítót tartalmaz
+(pl.\ \texttt{Mercedes-Benz\_EQB\_250\_\_ID6796804}).
+A mappa tartalmazza a jármű képeit, a manuálisan annotált ground truth JSON-fájlt és
+az AI által generált elemzési fájlt.
+
+\begin{lstlisting}[style=shellstyle,
+	caption={Az adathalmaz mappastruktúrája},
+	label=lst:folderstructure]
+	adathalmaz/
+	|-- RAW2k/
+	|   `-- Mercedes S-class_LOT342901/
+	|       |-- img_01.jpg
+	|       |-- img_02.jpg
+	|       |-- groundTruthSchema.json   <- manualis annotacio
+	|       `-- aiSchema.json            <- AI altal generalt elemzes
+	|-- eCarsTrade/
+	|   `-- BMW_320d_2019__ID4421337/
+	|       |-- img_01.jpg
+	|       |-- groundTruthSchema.json
+	|       `-- aiSchema.json
+	`-- SCA_Auction/
+	`-- Volkswagen_Jetta_VI/
+	`-- ...
+\end{lstlisting}
+
+A besorolást a \texttt{02\_build\_metadata.py} szkript automatikusan végzi el az ismert
+forrásweboldalak nevei alapján. Az átláthatóság és a gyors feldolgozhatóság érdekében
+a rendszer egy központi metaadat-nyilvántartást vezet.
+
+% ── 3.1.3 ───────────────────────────────────────────────────
+\subsection{A JSON séma felépítése}
+
+Minden járműhöz két JSON-fájl tartozik, amelyek azonos sémát követnek, de eltérő
+forrásból kerülnek kitöltésre: a \texttt{groundTruthSchema.json} manuális annotáció
+eredménye, míg az \texttt{aiSchema.json} az AI-modell által generált riport.
+
+A séma nyolc fő szekciót tartalmaz:
+
+\begin{table}[ht]
+	
+	\centering
+	\caption{A JSON séma szekciói}
+	\label{tab:json-szekcio}
+	\begin{tabular}{L{2.8cm} L{10cm}}
+		\toprule
+		\textbf{Szekció} & \textbf{Tartalom} \\
+		\midrule
+		\texttt{source}    & Az adat eredetének leírása: forrásweboldal, URL, nyelv, dátum \\
+		\texttt{vehicle}   & Jármű adatai: márka, modell, évjárat, karosszériatípus, motor \\
+		\texttt{accident}  & Baleset adatai: dátum, helyszín, ütközés típusa \\
+		\texttt{damage}    & Sérülések listája alkatrészenként
+		(\texttt{part}, \texttt{severity}, \texttt{repair\_action},
+		\texttt{cost}), légzsákok, szerkezeti sérülések \\
+		\texttt{economics} & Becsült javítási költség, piaci érték, totálkár-döntés \\
+		\texttt{labels}    & Összesítő címkék: kár kategória, összesített súlyosság,
+		vezethetőség \\
+		\texttt{meta}      & Annotáció metaadatai: ki, mikor, milyen módszerrel, milyen
+		megbízhatósággal annotált \\
+		\bottomrule
+	\end{tabular}
+\end{table}
+
+A \texttt{damage.parts} szekció a kiértékelés szempontjából a legkritikusabb rész.
+Minden sérült alkatrész az alábbi mezőkkel kerül leírásra:
+
+\begin{itemize}
+	\item \textbf{part:} az alkatrész neve (normalizált kanonikus csoportba sorolva)
+	\item \textbf{location:} elhelyezkedés a járművön
+	(pl.\ \texttt{front\_left}, \texttt{rear}, \texttt{roof})
+	\item \textbf{category:} alkatrészkategória
+	(\texttt{body}, \texttt{suspension}, \texttt{lighting}, \texttt{safety}, stb.)
+	\item \textbf{severity:} sérülés súlyossága
+	(\texttt{none}, \texttt{minor}, \texttt{moderate}, \texttt{heavy})
+	\item \textbf{repair\_action:} javasolt javítási művelet
+	(\texttt{repair}, \texttt{replace}, \texttt{repaint})
+	\item \textbf{estimated\_cost\_eur:} becsült javítási költség EUR-ban
+	(\texttt{null}, ha nem ismert)
+\end{itemize}
+
+A teljes JSON-séma példája a \ref{lst:json-pelda}. mellékletben látható:
+
+\begin{lstlisting}[style=jsonstyle,
+	caption={Teljes JSON-séma példa -- 1992 Nissan Navara
+		(\texttt{groundTruthSchema.json})},
+	label=lst:json-pelda]
+	{
+		"vehicle_id": "1992 Nissan Navara_REF27105733",
+		"source": {
+			"origin": "sca_auction",
+			"publisher": "Turners Auctions",
+			"url": "https://www.turners.co.nz/Damaged-Vehicles/...",
+			"language": "English",
+			"reported_at": null
+		},
+		"vehicle": {
+			"year": 1992,
+			"make": "Nissan",
+			"model": "Navara",
+			"generation": null,
+			"body_style": "pickup",
+			"engine": null,
+			"drivetrain": null,
+			"usage_history": "unknown",
+			"market_region": "EU"
+		},
+		"accident": {
+			"date": null,
+			"collision_type": "front_impact",
+			"impact_zone": "front_right",
+			"description": "The vehicle sustained a severe front-right impact,
+			leading to extensive damage to the front end, hood, fender, and
+			associated components, rendering it non-drivable.",
+			"other_vehicle": null
+		},
+		"damage": {
+			"airbags_deployed": {
+				"front_driver": false, "front_passenger": false,
+				"side": false, "curtain": false
+			},
+			"structural": {
+				"frame":    "severe",
+				"a_pillar": "none",
+				"b_pillar": "none",
+				"floor_pan":"unknown"
+			},
+			"parts": [
+			{ "part": "hood",
+				"location": "front", "category": "body",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 400, "labor_hours": null },
+			{ "part": "front_bumper",
+				"location": "front", "category": "body",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 300, "labor_hours": null },
+			{ "part": "grille",
+				"location": "front", "category": "body",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 150, "labor_hours": null },
+			{ "part": "front_right_fender",
+				"location": "front_right", "category": "body",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 350, "labor_hours": null },
+			{ "part": "front_right_headlight",
+				"location": "front_right", "category": "lighting",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 125, "labor_hours": null },
+			{ "part": "front_right_turn_signal",
+				"location": "front_right", "category": "lighting",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 50, "labor_hours": null },
+			{ "part": "front_right_suspension_assembly",
+				"location": "front_right", "category": "suspension",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 750, "labor_hours": null },
+			{ "part": "radiator",
+				"location": "front", "category": "powertrain",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 300, "labor_hours": null },
+			{ "part": "battery",
+				"location": "front_right", "category": "electronics",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 75, "labor_hours": null },
+			{ "part": "battery_tray",
+				"location": "front_right", "category": "body",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 100, "labor_hours": null },
+			{ "part": "front_right_inner_fender",
+				"location": "front_right", "category": "body",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 100, "labor_hours": null },
+			{ "part": "front_right_door",
+				"location": "right_side", "category": "body",
+				"severity": "moderate", "repair_action": "repair_and_repaint",
+				"estimated_cost_eur": 200, "labor_hours": null },
+			{ "part": "radiator_support",
+				"location": "front", "category": "structural",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 500, "labor_hours": null },
+			{ "part": "engine",
+				"location": "underbody", "category": "powertrain",
+				"severity": "severe", "repair_action": "replace",
+				"estimated_cost_eur": 2000, "labor_hours": null },
+			{ "part": "tailgate",
+				"location": "rear", "category": "body",
+				"severity": "minor", "repair_action": "inspect",
+				"estimated_cost_eur": 25, "labor_hours": null }
+			]
+		},
+		"economics": {
+			"currency": "EUR",
+			"estimated_repair_cost": 5600,
+			"market_value_pre_accident": 4000,
+			"insurer_total_loss": null,
+			"predicted_total_loss": true
+		},
+		"labels": {
+			"damage_category": "front_collision",
+			"overall_severity": "total_loss",
+			"drivable_after_accident": false
+		},
+		"meta": {
+			"annotated_by": "hun0r1",
+			"annotated_at": "2026-01-01T00:00:00Z",
+			"confidence": "ai-generated",
+			"images_used": 11,
+			"has_damage_ground_truth": false,
+			"has_cost_ground_truth": false,
+			"has_total_loss_ground_truth": false
+		}
+	}
+\end{lstlisting}
+
+% ============================================================
+%  sec3_3_6b_jarmu_score_schema.tex
+%  Járműszintű összehasonlítási séma – score JSON leírás
+%  Encoding : UTF-8   Compiler : pdfLaTeX
+%
+%  Illesztés main.tex-be:  \input{sec3_3_6b_jarmu_score_schema}
+%  (töröld a \documentclass…\begin{document} és \end{document}
+%   sorokat, ha beágyazod)
+% ============================================================
+
+\onehalfspacing
+
+\definecolor{codegreen} {rgb}{0,0.45,0}
+\definecolor{codegray}  {rgb}{0.5,0.5,0.5}
+\definecolor{codepurple}{rgb}{0.4,0,0.6}
+\definecolor{backcolour}{rgb}{0.97,0.97,0.97}
+\definecolor{framecolor}{rgb}{0.75,0.75,0.75}
+
+\lstdefinelanguage{json}{
+	basicstyle=\ttfamily\footnotesize,
+	string=[s]{"}{"},
+	stringstyle=\color{codegreen},
+	comment=[l]{//},
+	commentstyle=\color{codegray}\itshape,
+	literate=
+	*{:}{{{\color{codepurple}{:}}}}{1}
+	{\{}{{{\color{black}{\{}}}}{1}
+	{\}}{{{\color{black}{\}}}}}{1}
+	{[}{{{\color{black}{[}}}}{1}
+	{]}{{{\color{black}{]}}}}{1},
+}
+\lstdefinestyle{jsonstyle}{
+	language=json,
+	backgroundcolor=\color{backcolour},
+	breaklines=true,
+	frame=single, framerule=0.4pt, rulecolor=\color{framecolor},
+	numbers=left, numberstyle=\tiny\color{codegray}, numbersep=6pt,
+	keepspaces=true, showstringspaces=false,
+	xleftmargin=1.5em, xrightmargin=0.5em,
+}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{C}[1]{>{\centering\arraybackslash}p{#1}}
+
+% ============================================================
+\addcontentsline{toc}{chapter}{3\quad Módszertan}
+\setcounter{section}{2}   % 3.3-tól számozunk
+\setcounter{subsection}{5} % következő \subsection → 3.3.6, majd 3.3.7
+
+% ============================================================
+%  3.3.7  Járműszintű összehasonlítási séma
+% ============================================================
+\subsection{Járműszintű összehasonlítási séma}
+
+Az összesített metrikákon túl a kiértékelő rendszer minden egyes járműhöz egy jól
+áttekinthető összehasonlítási rekordot állít elő. Ez a rekord tartalmazza az
+\texttt{aiSchema.json} és a \texttt{groundTruthSchema.json} összevetésének teljes
+eredményét, így egyetlen JSON-objektumból leolvasható az adott jármű esetében az
+LLM pontossága. A teljes példa a 3. táblázatban látható.
+
+\begin{lstlisting}[style=jsonstyle,
+	caption={Járműszintű score JSON -- példa (1981 Porsche 928 4.5L)},
+	label=lst:score-json]
+	{
+		"vehicle_id":            "1981_PORSCHE_928_45L",
+		"gt_file":               "groundTruthSchema.json",
+		"ai_file":               "aiSchema.json",
+		
+		"score_parts":           2,
+		"score_severity":        1,
+		"score_cost":            null,
+		"score_overall":         2,
+		
+		"part_precision":        0.800,
+		"part_recall":           0.444,
+		"part_f1":               0.571,
+		
+		"gt_part_count":         9,
+		"ai_part_count":         5,
+		"matched_part_count":    4,
+		
+		"severity_match_rate":   0.25,
+		"severity_matches":      1,
+		"severity_total_compared": 4,
+		
+		"gt_estimated_repair_cost":  null,
+		"ai_estimated_repair_cost":  2150.0,
+		"cost_abs_error":        null,
+		"cost_rel_error":        null,
+		"total_loss_match":      null,
+		
+		"matched_parts": [
+		"front_bumper", "hood", "seat", "windshield"
+		],
+		"missed_parts": [
+		"dashboard", "engine", "paint", "tire", "wheel_rim"
+		],
+		"extra_parts": [
+		"rear_window"
+		]
+	}
+\end{lstlisting}
+
+Az összehasonlítási rekord legfontosabb mezőinek jelentése a \ref{tab:score-mezo}. táblázatban
+foglalható össze:
+
+\begin{longtable}{L{4.2cm} C{1.6cm} L{7.5cm}}
+	\caption{A járműszintű score JSON legrelevánabb mezői}
+	\label{tab:score-mezo} \\
+	\toprule
+	\textbf{Mező} & \textbf{Példa\-érték} & \textbf{Magyarázat} \\
+	\midrule
+	\endfirsthead
+	\toprule
+	\textbf{Mező} & \textbf{Példa\-érték} & \textbf{Magyarázat} \\
+	\midrule
+	\endhead
+	\midrule \multicolumn{3}{r}{\textit{folytatás a következő oldalon}} \\
+	\endfoot
+	\bottomrule
+	\endlastfoot
+	%
+	\texttt{score\_parts}
+	& 2
+	& Az alkatrész-azonosítás recall-alapú részpontszáma 1--5 skálán.
+	A példában az AI a ground truth 9 alkatrészéből csak 4-et talált meg (recall
+	$\approx 0{,}44$), ezért a pontszám alacsony: \textbf{2}. \\[5pt]
+	%
+	\texttt{score\_severity}
+	& 1
+	& A súlyossági értékek egyezési arányából levezetett részpontszám 1--5 skálán.
+	Az egyező 4 alkatrészből csupán 1-nél egyezett a severity
+	(25\%), ami a leggyengébb kategóriát, az \textbf{1}-es pontszámot
+	eredményezi. \\[5pt]
+	%
+	\texttt{score\_cost}
+	& \texttt{null}
+	& A javítási költség részpontszáma. \texttt{null} értéket vesz fel, ha a
+	ground truth nem tartalmaz javítási költségadatot, így ez a dimenzió
+	nem értékelhető, és az összesített átlagba sem számít bele. \\[5pt]
+	%
+	\texttt{score\_overall}
+	& 2
+	& Az összesített pontszám 1--5 skálán, az értékelhető részpontszámok
+	számtani közepeként számítva (ebben az esetben
+	$\lfloor(2 + 1) / 2\rceil = 2$). \\[5pt]
+	%
+	\texttt{gt\_part\_count}
+	& 9
+	& A ground truth által rögzített sérült alkatrészek száma -- ez a
+	referencia, amelyhez az AI kimenetét viszonyítjuk. \\[5pt]
+	%
+	\texttt{ai\_part\_count}
+	& 5
+	& Az AI által azonosított sérült alkatrészek száma.
+	Ha ez lényegesen kisebb, mint \texttt{gt\_part\_count}, az alacsony
+	recallra utal; ha lényegesen nagyobb, a modell felesleges alkatrészeket
+	is jelöl (hallucinál). \\[5pt]
+	%
+	\texttt{matched\_part\_count}
+	& 4
+	& A ground truth és az AI output közös (egyező) alkatrészeinek száma a
+	névnormalizálás után. Ez az érték képezi a precision, recall és
+	severity-egyezés számításának alapját. \\
+\end{longtable}
+
+A \texttt{matched\_parts}, \texttt{missed\_parts} és \texttt{extra\_parts} listák
+lehetővé teszik az egyedi tévesztések kvalitatív elemzését: megállapítható, hogy a
+modell szisztematikusan kihagyta-e a motorháztető alatti alkatrészeket, vagy
+jellemzően felesleges karosszériaelemeket hallucinálja. A példában az AI nem ismerte
+fel a \texttt{dashboard}, \texttt{engine}, \texttt{paint}, \texttt{tire} és
+\texttt{wheel\_rim} alkatrészeket (false negatives), ugyanakkor egy nem létező
+\texttt{rear\_window} sérülést jelölt meg (false positive).
+
+% ============================================================
+
+
+
+
+
+
+% ── 3.1.4 ───────────────────────────────────────────────────
+\subsection{Ground truth típusok és elérhetőség}
+
+Az adathalmazban a ground truth három különböző teljességi szinten érhető el, amelyet
+a \texttt{meta} szekció három logikai jelzőjével rögzítünk:
+
+\begin{table}[ht]
+	
+	\centering
+	\caption{Ground truth teljességi jelzők}
+	\label{tab:gt-jelzok}
+	\begin{tabular}{L{5.5cm} L{8cm}}
+		\toprule
+		\textbf{Jelző} & \textbf{Jelentése} \\
+		\midrule
+		\texttt{has\_damage\_ground\_truth}
+		& Sérült alkatrészek listája manuálisan annotálva \\[4pt]
+		\texttt{has\_cost\_ground\_truth}
+		& Javítási költségadatok rendelkezésre állnak \\[4pt]
+		\texttt{has\_total\_loss\_ground\_truth}
+		& Totálkár-döntés dokumentálva a forrásban \\
+		\bottomrule
+	\end{tabular}
+\end{table}
+
+A három jelző lehetővé teszi, hogy a kiértékelő pipeline csak azokat a metrikákat
+számítsa, amelyekhez valós referenciaadatok állnak rendelkezésre.
+
+\begin{graybox}
+	\textbf{A ground truth annotáció folyamata}
+	\begin{itemize}
+		\item Az eCarsTrade, \texttt{raw2k} és Totalcar.hu forrásokból származó szöveges
+		kárleírásokat manuálisan dolgoztam fel.
+		\item A leírásokban szereplő alkatrészeket a kanonikus séma szerint neveztem el és
+		kategorizáltam.
+		\item Ahol a szöveg nem tartalmazott egyértelmű információt, a mező
+		\texttt{null} értéket kapott.
+		\item Az annotáció megbízhatóságát a \texttt{meta.confidence} mező rögzíti,
+		annak alapján, hogy milyen mértékben volt kiegészítve emberi hozzáérintéssel
+		(\texttt{low} / \texttt{medium} / \texttt{high}).
+	\end{itemize}
+\end{graybox}
+
+% ── 3.1.5 ───────────────────────────────────────────────────
+\subsection{Az adathalmaz statisztikai jellemzése}
+
+Az adathalmazban előforduló sérülési típusok és súlyossági értékek eloszlása az alábbi
+táblázatban látható. Ezek az adatok a ground truth JSON-fájlok automatikus
+feldolgozásával nyerhetők ki a metaadat-nyilvántartásból.
+
+\begin{table}[ht]
+	{ \renewcommand{\arraystretch}{1.6}
+		\centering
+		\caption{Az adathalmaz főbb statisztikai jellemzői}
+		\label{tab:stat}
+		\begin{tabular}{L{8.5cm} L{4.5cm}}
+			\toprule
+			\textbf{Jellemző} & \textbf{Érték} \\
+			\midrule
+			Járművek száma összesen                      & $\sim$1\,100 \\
+			Teljes ground truth annotációval rendelkező  & $\sim$400 (40\%) \\
+			Átlagos képszám járművenként                 & 10+ kép \\
+			Egyedi alkatrészelnevezések száma            & 2\,297 \\
+			Kanonikus alkatrészcsoportok száma           & 91 \\
+			Leggyakoribb sérülési kategória              & \texttt{front\_collision} \\
+			Leggyakoribb súlyossági érték                & \texttt{heavy} (50{,}3\%) \\
+			Adathalmaz piaci régiója                     & Elsősorban EU (BE, DE, HU, NL) \\
+			\bottomrule
+	\end{tabular}}
+\end{table}
+
+Az adathalmaz mérete és változatossága lehetővé teszi az AI-modellek teljesítményének
+statisztikailag megalapozott összehasonlítását az alkatrész-azonosítás és a súlyossági
+értékelés szempontjából. A korlátozott számú teljes ground truth (javítási költség és
+totálkár-döntés) miatt e két metrika kvantitatív elemzése kiegészítő jellegű, és
+elsősorban kvalitatív szemléltetésre alkalmas.
+
+% ============================================================
+
+
+
+% ── 3.2 ─────────────────────────────────────────────────────
+\section{AI-alapú riportgenerálás}
+
+A kárfelmérési riportok automatikus előállítása multimodális nagy nyelvi modellek
+segítségével történt. Ebben a fejezetben bemutatásra kerülnek a modellek kiválasztásának
+szempontjai, a prompttervezés módszertana, a kontextuskezelés megközelítése, valamint a
+teljes feldolgozási pipeline felépítése.
+
+% ── 3.2.1 ───────────────────────────────────────────────────
+\subsection{Modellek kiválasztása}
+
+A kutatás célja a \texttt{gemini-2.5-flash} multimodális nagy nyelvi modell
+teljesítményének összehasonlítása azonos feladaton, azonos adathalmazon a valós
+annotációkkal. A modell kiválasztásánál az alábbi szempontok érvényesültek:
+képelemzési képesség (vision), strukturált JSON-kimenet támogatása, API-elérhetőség,
+valamint a kutatási keretnek megfelelő költséghatékonyság. Természetesen az
+automatizált pipeline-nak köszönhetően bármely LLM-modell teljesítménye értékelhető.
+Erről a következő fejezetekben is szó lesz.
+
+\begin{table}[ht]
+  \centering
+  \caption{A kutatásban alkalmazott multimodális nagy nyelvi modell}
+  \label{tab:modellek}
+  \begin{tabular}{L{3.5cm} L{2.5cm} L{4cm} L{3.2cm}}
+    \toprule
+    \textbf{Modell} & \textbf{Szolgáltató} & \textbf{API azonosító}
+      & \textbf{Szerepe a kutatásban} \\
+    \midrule
+    Gemini 1.5 Flash & Google & \texttt{gemini-2.5-flash}
+      & Nagy volumenű kísérletekhez \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+A modell multimodális architektúrával rendelkezik, amely lehetővé teszi a képek és
+szöveges promptok együttes feldolgozását egyetlen API-híváson belül. A modellek nem
+kerültek finomhangolásra (fine-tuning); a kutatás kizárólag az alapmodell képességeit
+és a prompttervezés hatékonyságát vizsgálja.
+
+% ── 3.2.2 ───────────────────────────────────────────────────
+\subsection{Prompt tervezés}
+
+A prompttervezés célja, hogy a multimodális modell (Gemini) a képek alapján
+konzisztens, előre meghatározott JSON-sémába adja vissza a kárfelmérési eredményt. Ez
+az automatikus kiértékelés előfeltétele: a szabadon megfogalmazott szöveges válaszok
+nem alkalmasak közvetlen metrika-számításra, míg a szigorú struktúrájú JSON-kimenet
+mezőnként összevethető a ground truth adatokkal, illetve egyszerűen feldolgozható
+további pipeline-lépésekben.
+
+\textbf{A megoldás két szintű promptolást alkalmaz:}
+
+\begin{enumerate}
+  \item \textbf{System instruction} (rendszerprompt / persona): stabil szerep- és
+        viselkedéskeretet ad a modellnek.
+  \item \textbf{User prompt} (feladatprompt): minden egyes járműhöz dinamikusan
+        összerakott utasítás, amely tartalmazza a konkrét azonosítót és a követendő
+        sémát (példa JSON), valamint a költségbecslési elvárásokat.
+\end{enumerate}
+
+\subsubsection*{A rendszerprompt felépítése}
+
+A \texttt{SYSTEM\_INSTRUCTION} több, jól elkülöníthető részből áll, amelyek együtt
+biztosítják, hogy a modell „szakértői módban", determinisztikus módon és a séma által
+meghatározott kimenettel dolgozzon.
+
+\bigskip
+\textbf{1. Szerepmeghatározás} -- egyértelműen definiálja, milyen szakértői szerepben
+kell a modellnek válaszolni:
+
+\begin{lstlisting}[style=quotestyle,
+                   caption={Rendszerprompt -- szerepmeghatározás},
+                   label=lst:role]
+Purpose and Goals:
+* Act as an 'Image Car Damage Assessment AI' specialized in
+  generating ground truth schemas from user-provided images
+  of vehicle damage.
+* Analyze images to identify specific damage components,
+  severity, and location.
+* Output data in a structured JSON format that mirrors the
+  provided ground truth example.
+\end{lstlisting}
+
+\textbf{2. Utasítás} -- meghatározza a feladatot és a kimenet formátumát. A modellnek:
+
+\begin{itemize}
+  \item „meticulously scan" módon kell vizsgálnia a képeket (külső és belső sérülések),
+  \item súlyossági besorolást kell adnia
+        (\textit{minor} / \textit{moderate} / \textit{severe} jelleggel),
+  \item standard autóipari terminológiát kell használnia, és
+  \item ha van kiegészítő \texttt{.txt} fájl, azt integrálhatja.
+\end{itemize}
+
+\begin{lstlisting}[style=quotestyle,
+                   caption={Rendszerprompt -- viselkedési szabályok},
+                   label=lst:rules]
+Behaviors and Rules:
+1) Image Processing and Analysis:
+   a) Upon receiving an image, meticulously scan for exterior
+      and interior vehicle damage.
+   b) Evaluate the severity of the damage for each identified
+      part (e.g., 'minor', 'moderate', 'severe').
+   c) Determine the specific car part affected based on
+      standard automotive terminology.
+   d) If you also get a txt file with extra information you
+      may integrate that too.
+\end{lstlisting}
+
+\textbf{3. Hangnem és stílus} -- A rendszerprompt külön rögzíti a kívánt stílust:
+professzionális, technikai, objektív, adatvezérelt. Ez:
+
+\begin{itemize}
+  \item mérnöki/biztosítási jellegű nyelvezetet kényszerít ki,
+  \item segíti a konzisztens fogalmazást a \texttt{description} típusú mezőkben, és
+  \item csökkenti a túlzó, bizonytalan vagy túlrészletező szöveg esélyét.
+\end{itemize}
+
+\textbf{4. Kimenet séma} -- a pontos JSON-struktúra, amelyet a modellnek követnie
+kell. A séma tartalmazza az összes értékelendő mezőt az elfogadott értékekkel együtt.
+Nem látható / nem alkalmazható mezők esetén üres vagy \texttt{false} jellegű
+alapértékeket kell adni. A példasémát a feladatprompt tartalmazza.
+
+\begin{lstlisting}[style=quotestyle,
+                   caption={Rendszerprompt -- sémagenerálási szabályok},
+                   label=lst:schemagen]
+2) Schema Generation:
+   a) Produce a JSON output for every assessment.
+   b) Ensure the structure strictly follows the ground truth
+      schema.
+   c) If a field in the schema is not applicable or visible
+      in the image, use empty strings ('') or boolean 'false'
+      as appropriate.
+\end{lstlisting}
+
+\subsubsection*{A feladatprompt felépítése}
+
+A rendszer minden járműmappára generál egy user promptot, amely három kulcselemet
+tartalmaz:
+
+\begin{enumerate}
+  \item \textbf{Kontextus és azonosítás.} A prompt átadja a mappa nevét
+        (\texttt{folder\_name}), és kiköti, hogy a \texttt{vehicle\_id} pontosan ez
+        legyen. Ez biztosítja, hogy a kimenet egyértelműen visszaköthető legyen a
+        bemeneti mintához.
+
+  \item \textbf{Kimeneti séma mint „szerződés" (\texttt{schema\_example}).}
+        A prompt tartalmaz egy részletes, konkrét JSON-példát, amely:
+        \begin{itemize}
+          \item rögzíti a kötelező mezőket és beágyazott struktúrákat,
+          \item felsorolja az elfogadott kategóriaértékeket
+                (pl.\ \texttt{impact\_zone}, \texttt{severity},
+                \texttt{repair\_action}).
+        \end{itemize}
+\end{enumerate}
+
+\begin{lstlisting}[style=jsonstyle,
+                   caption={Feladatprompt -- teljes kimeneti séma (\texttt{schema\_example})},
+                   label=lst:schema]
+{
+  "vehicle_id": "FOLDER_NAME",
+  "source": {
+    "origin": "direct|ecartrade|totalcar|sca_auction",
+    "publisher": null, "url": null,
+    "language": "unknown", "reported_at": null
+  },
+  "vehicle": {
+    "year": null, "make": "detected or null",
+    "model": "detected or null", "generation": null,
+    "body_style": "sedan|hatchback|suv|pickup|van|coupe|other|unknown",
+    "engine": null, "drivetrain": null, "vin": null,
+    "usage_history": "private|fleet|taxi|rental|unknown",
+    "odometer_km": null, "market_region": "EU"
+  },
+  "accident": {
+    "date": null,
+    "location": { "country": null, "city": null },
+    "collision_type":
+      "head_on|rear_end|side|front_impact|rollover|multi_vehicle|other|unknown",
+    "impact_zone":
+      "front|front_left|front_right|rear|rear_left|rear_right|left_side|right_side|multiple|unknown",
+    "description": "one sentence describing damage pattern",
+    "other_vehicle": null
+  },
+  "damage": {
+    "airbags_deployed": {
+      "front_driver": null, "front_passenger": null,
+      "side": null, "curtain": null
+    },
+    "structural": {
+      "frame":    "none|minor|moderate|severe|unknown",
+      "a_pillar": "none|minor|moderate|severe|unknown",
+      "b_pillar": "none|minor|moderate|severe|unknown",
+      "floor_pan":"none|minor|moderate|severe|unknown"
+    },
+    "parts": [
+      {
+        "part": "part_name_in_snake_case",
+        "location":
+          "front|front_left|front_right|rear|rear_left|rear_right|left_side|right_side|roof|interior|underbody|unknown",
+        "category":
+          "body|suspension|lighting|safety|powertrain|glass|interior|electronics|other",
+        "severity": "none|minor|moderate|heavy|unknown",
+        "repair_action": "replace|repair|repaint|inspect|none|unknown",
+        "estimated_cost_eur": null,
+        "labor_hours": null
+      }
+    ]
+  },
+  "economics": {
+    "currency": "EUR",
+    "estimated_repair_cost": null,
+    "market_value_pre_accident": null,
+    "insurer_total_loss": null,
+    "predicted_total_loss": null
+  },
+  "labels": {
+    "damage_category":
+      "front_collision|rear_collision|side_collision|rollover|multi_zone|minor_damage|unknown",
+    "overall_severity": "mild|moderate|severe|total_loss|unknown",
+    "drivable_after_accident": null
+  },
+  "meta": {
+    "annotated_by": "ai",
+    "annotated_at": "2026-01-01T00:00:00Z",
+    "confidence": "ai-generated",
+    "images_used": 0,
+    "has_damage_ground_truth": false,
+    "has_cost_ground_truth": false,
+    "has_total_loss_ground_truth": false
+  }
+}
+\end{lstlisting}
+
+Ez lényegében egy formátumszerződés: a modell nem „leírja" az eredményt, hanem
+\textbf{egy előre specifikált adatstruktúrát tölt ki}.
+
+\subsubsection*{Strukturált kimenet kényszerítése}
+
+A megvalósítás technikai szinten is megerősíti a strukturált válaszadást:
+
+\begin{itemize}
+  \item a modellhívás
+        \texttt{response\_mime\_type="application/json"} paraméterrel történik, ami a
+        természetes nyelvi válasz helyett JSON-kimenetre tereli a modellt,
+  \item a sémapéldában szereplő enumerációk
+        (pl.\ \texttt{severity}, \texttt{collision\_type}, \texttt{impact\_zone})
+        csökkentik a címkézési szórást,
+  \item a „ha nem látszik, legyen üres/\texttt{false}" szabály csökkenti a
+        hallucinációt.
+\end{itemize}
+
+% ── 3.2.3 ───────────────────────────────────────────────────
+\subsection{Kontextuskezelés és képfeldolgozás}
+
+A multimodális kárfelmérési pipeline-ban a „kontextus" nem klasszikus, hosszú szöveges
+beszélgetési előzményeket jelent, hanem azt a bemeneti információhalmazt, amelyből a
+modellnek egy adott járműre vonatkozóan következetesen, hiánytűréssel és strukturáltan
+kell következtetnie. A rendszer ezért járművenként (mappánként) kezeli a kontextust,
+és minden futtatás során ugyanazon elv szerint építi fel a modell számára elküldött
+inputot.
+
+A feldolgozás alapegysége egy olyan könyvtár, amely egy konkrét járműhöz tartozó
+médiaállományokat tartalmaz. A szkript a gyökérkönyvtár alatt rekurzívan bejárja a
+mappákat, és \textbf{akkor tekint egy mappát feldolgozandónak, ha tartalmaz képfájlt}
+(\texttt{.jpg}, \texttt{.jpeg}, \texttt{.png}, \texttt{.webp}). Ez a megközelítés két
+szempontból előnyös:
+
+\begin{itemize}
+  \item \textbf{Izolált kontextus:} a modell mindig csak egyetlen járműhöz tartozó
+        képeket (és opcionális szöveget) lát, így kisebb az esélye annak, hogy
+        különböző járművek információi összekeveredjenek.
+  \item \textbf{Determinált azonosítás:} a \texttt{vehicle\_id} mező a mappa nevéből
+        származik, így a kimenet egyértelműen visszacsatolható a bemenethez.
+\end{itemize}
+
+% ── 3.2.4 ───────────────────────────────────────────────────
+\subsection{Feldolgozási pipeline}
+
+A rendszerben a „kontextus" járműszinten értelmezett: egy járműmappához tartozó összes
+releváns bemenet (képek és opcionális szöveg) együtt alkotja azt az
+információcsomagot, amelyből a modellnek a kárfelmérési JSON-t elő kell állítania.
+A megoldás nem tart fenn többkörös beszélgetési memóriát; minden jármű feldolgozása
+egy önálló, egyszeri modellhívás.
+
+\subsubsection*{Képfeldolgozás: bemeneti fájlok összeállítása és feltöltése}
+
+A pipeline a járműmappából kigyűjti az összes feldolgozható állományt:
+
+\begin{itemize}
+  \item képek: \texttt{.jpg}, \texttt{.jpeg}, \texttt{.png}, \texttt{.webp}
+  \item opcionális kiegészítő leírás: \texttt{.txt}
+\end{itemize}
+
+A \texttt{.webp} formátum támogatásához a MIME-típus explicit regisztrációra kerül
+(\texttt{image/webp}), így a feltöltés konzisztensen működik vegyes forrásból származó
+adatok esetén is.
+
+A szkript a kiválasztott fájlokat egyenként feltölti a Gemini API felé
+(\texttt{client.files.upload}), majd a modellhívás során a \texttt{contents} listában
+a prompt mellett ezek a feltöltött fájlreferenciák szerepelnek. Így a modell egyszerre
+látja:
+
+\begin{itemize}
+  \item a jármű összes releváns képét (több nézet, különböző részletek), és
+  \item ha van, a kiegészítő szöveget is.
+\end{itemize}
+
+A feldolgozás végén a feltöltött fájlok törlésre kerülnek
+(\texttt{client.files.delete}), ami kvóta- és tárhelykezelési szempontból fontos
+nagyobb futásoknál.
+
+\subsubsection*{Skip-logika (cache-szerű működés)}
+
+A kód a feldolgozás elején ellenőrzi, hogy a járműmappában már létezik-e:
+
+\begin{itemize}
+  \item \texttt{ground\_truth.json} (végleges, ember által jóváhagyott annotáció), vagy
+  \item \texttt{aischema.json} (korábbi, AI által generált draft).
+\end{itemize}
+
+Ha bármelyik jelen van, a mappa feldolgozása kihagyásra kerül. Ez a gyakorlatban
+gyorsítótárazásként viselkedik: újrafuttatáskor nem generálódik újra ugyanaz a kimenet,
+így:
+
+\begin{itemize}
+  \item csökken az API-hívások száma és költsége,
+  \item biztosítható az idempotens futás (többszöri indítás esetén sem „írja felül"
+        véletlenül a korábbi eredményeket).
+\end{itemize}
+
+\subsubsection*{Lineáris feldolgozási pipeline}
+
+A riportgenerálási folyamat járművenként lineáris pipeline-t követ. Minden jármű
+feldolgozása elkülönül, így egy hiba nem állítja meg a teljes futást: a sikertelen
+mappák naplózásra kerülnek, majd a rendszer továbblép a következő járműre.
+
+\begin{longtable}{C{1.1cm} L{7.8cm} L{4.5cm}}
+  \caption{A feldolgozási pipeline lépései (Gemini feldolgozó szkript)}
+  \label{tab:pipeline-gemini} \\
+  \toprule
+  \textbf{Lépés} & \textbf{Művelet} & \textbf{Kimenet} \\
+  \midrule
+  \endfirsthead
+  \toprule
+  \textbf{Lépés} & \textbf{Művelet} & \textbf{Kimenet} \\
+  \midrule
+  \endhead
+  \midrule
+  \multicolumn{3}{r}{\textit{folytatás a következő oldalon}} \\
+  \endfoot
+  \bottomrule
+  \endlastfoot
+  1 & Könyvtárstruktúra bejárása (\texttt{os.walk}) és olyan mappák kiválasztása,
+      ahol van kép
+    & Feldolgozandó járművek listája \\[4pt]
+  2 & Cache-ellenőrzés -- már feldolgozott jármű kihagyása
+    & Csak az új járművek kerülnek feldolgozásra \\[4pt]
+  3 & Fájlok feltöltése az API-ba (\texttt{files.upload})
+    & Feltöltött fájlreferenciák \\[4pt]
+  4 & API-hívás -- képek + prompt elküldése a kiválasztott modellnek
+      (\texttt{models.generate\_content})
+    & Nyers válasz \\[4pt]
+  5 & JSON-értelmezés -- markdown-keret eltávolítása, struktúra ellenőrzése
+    & Validált JSON-objektum \\[4pt]
+  6 & Kimenet mentése \texttt{aischema.json} névvel a járműmappába
+    & Teljes AI-output JSON \\[4pt]
+  7 & Mentés \texttt{cache/} és \texttt{outputs/\{modell\}/} mappákba
+    & \texttt{vehicle\_id.json} fájl \\[4pt]
+  8 & Feltöltött fájlok törlése a szerveroldali tárhelyről
+      (\texttt{files.delete})
+    & Kvótakímélés / takarítás \\[4pt]
+  9 & 0{,}5\,mp várakozás a következő jármű előtt
+    & API rate limit betartása \\
+\end{longtable}
+
+\textbf{Hibakezelés.}
+JSON-értelmezési hiba esetén (ha a modell nem érvényes JSON-t ad vissza) a hiba
+naplózásra kerül, és egy minimális hibajelző objektum kerül a cache-be. API-hiba esetén
+(rate limit, hálózati timeout) a szkript 5 másodpercet vár, majd folytatja a következő
+járművel. Ez biztosítja, hogy egyetlen hibás jármű nem állítja le a teljes feldolgozást
+(\texttt{try}/\texttt{except}/\texttt{finally}).
+
+\begin{mdframed}[backgroundcolor=gray!7, linecolor=gray!50, linewidth=0.5pt,
+                 innerleftmargin=8pt, innerrightmargin=8pt,
+                 innertopmargin=4pt, innerbottommargin=4pt,
+                 skipabove=8pt, skipbelow=4pt]
+\textbf{A pipeline futtatása -- parancsok}
+\begin{lstlisting}[style=shellstyle]
+# Tesztfutas: 5 jarmu
+python 03_analyze.py --model gemini --limit 5
+
+# Teljes futas (mas model is keszre allithato)
+python 03_analyze.py --model gemini
+
+# Egyetlen jarmu feldolgozasa
+python 03_analyze.py --model gemini --vehicle ID
+\end{lstlisting}
+\end{mdframed}
+
+\subsubsection*{Összegzés}
+
+A kontextuskezelés a teljes rendszerben járműmappákhoz kötött: egy jármű összes képe
+és opcionális szöveges kiegészítése egyetlen modellhívás bemenete. A képfeldolgozás
+(fájlgyűjtés, feltöltés, modellhívás, mentés, takarítás) lineáris pipeline-t alkot,
+skip-logikával és rate limit védelemmel kiegészítve. Ennek eredményeként a feldolgozás
+reprodukálható, költséghatékony (nem generál újra meglévő kimenetet), és batch-futás
+esetén is stabilan működik.
+
+
+% ── 3.3 (intro + 3.3.1–3.3.6) ──────────────────────────────
+\section{Kiértékelési módszer és metrikarendszer}
+
+A rendszer teljesítményének objektív mérésére egy többszintű kiértékelési módszer lett
+kidolgozva, amely kizárólag Python-alapú számításokon alapul, külső API-hívások vagy
+nagy nyelvi modellek bevonása nélkül. Az értékelés előfeltétele a névegyesítés: mind az
+alkatrészneveket, mind a súlyossági értékeket kanonikus formára hozzuk, mielőtt az
+összehasonlítás megtörténik.
+
+\textbf{Kulcsszavak}
+\begin{itemize}
+  \item $\mathit{GT}$: a GroundTruth által jelölt sérült alkatrészek halmaza.
+  \item $\mathit{AI}$: a nagy nyelvi model által jelölt sérült alkatrészek halmaza.
+\end{itemize}
+
+% ── 3.3.1 ───────────────────────────────────────────────────
+\subsection{Adatnormalizálás az összehasonlítás előtt}
+
+\subsubsection*{Alkatrésznév-normalizálás}
+
+A nagy nyelvi model és a manuális annotátorok néha eltérő elnevezéseket használnak
+ugyanarra az alkatrészre. Például a bal első sárvédőre vonatkozóan az adathalmazban
+előfordult a \texttt{left\_front\_fender}, a \texttt{front\_fender\_left} és a
+\texttt{front\_left\_fender} elnevezés is. Az összehasonlítás torzításának elkerülése
+érdekében egy 2\,297 egyedi elnevezést tartalmazó szótár lett készítve, amely minden
+változatot 91 kanonikus csoportba rendez kulcsszó-alapú szabályok segítségével.
+A szabályok prioritásos sorrendben kerülnek alkalmazásra: a specifikusabb minták
+megelőzik az általánosabbakat, így az első illeszkedő szabály határozza meg a
+kanonikus nevet.
+
+\begin{table}[ht]
+  \centering
+  \caption{Alkatrésznév-normalizálás – példa}
+  \label{tab:alkatresz-norm}
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{Eredeti érték} & \textbf{Kanonikus érték} \\
+    \midrule
+    \texttt{front\_left\_fender}         & \texttt{front\_left\_fender} \\
+    \texttt{left\_front\_fender}         & \texttt{front\_left\_fender} \\
+    \texttt{front\_fender\_outer\_left}  & \texttt{front\_left\_fender} \\
+    \texttt{front\_fender\_left}         & \texttt{front\_left\_fender} \\
+    \texttt{left\_front\_fender\_liner}  & \texttt{front\_left\_fender} \\
+    \texttt{front\_left\_inner\_fender\_liner} & \texttt{front\_left\_fender} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsubsection*{Súlyossági értékek normalizálása}
+
+Az adathalmazban a súlyosság jelölésére több szinonim kifejezés fordult elő.
+Ezek az alábbi táblázat szerint egységesítődnek:
+
+\begin{table}[ht]
+  \centering
+  \caption{Súlyossági értékek normalizálása}
+  \label{tab:severity-norm}
+  \begin{tabular}{lll}
+    \toprule
+    \textbf{Eredeti érték} & \textbf{Kanonikus érték} & \textbf{Indoklás} \\
+    \midrule
+    \texttt{heavy}    & \texttt{heavy}    & Referencia érték \\
+    \texttt{severe}   & \texttt{heavy}    & Azonos jelentés, eltérő szó \\
+    \texttt{moderate} & \texttt{moderate} & Referencia érték \\
+    \texttt{minor}    & \texttt{minor}    & Referencia érték \\
+    \texttt{inspect}  & \texttt{minor}    & Enyhe sérülés – vizsgálat szükséges \\
+    \texttt{deployed} & \texttt{minor}    & Légzsák felhasználva: enyhe kategóriába sorolva \\
+    \texttt{none}     & \texttt{none}     & Referencia érték \\
+    \texttt{unknown}  & \texttt{none}     & Ismeretlen – nem értékelhető \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+A normalizálás után az összehasonlítás már kanonikus értékeken történik, így az
+elnevezési eltérések nem befolyásolják a metrikák értékét.
+
+% ── 3.3.2 ───────────────────────────────────────────────────
+\subsection{Alkatrész-azonosítás metrikái}
+
+Az alkatrész-azonosítás pontossága a klasszikus információvisszakeresési metrikák
+segítségével mérhető, ahol a ground truth halmazát tekintjük referenciának.
+
+\textbf{Precision} (pontosság): az AI által azonosított alkatrészek közül hány szerepel
+valóban a ground truth-ban.
+\begin{equation}
+  \mathrm{Precision} = \frac{|GT \cap AI|}{|AI|}
+\end{equation}
+
+\textbf{Recall} (lefedettség): a ground truth alkatrészei közül hányat azonosított
+helyesen az AI.
+\begin{equation}
+  \mathrm{Recall} = \frac{|GT \cap AI|}{|GT|}
+\end{equation}
+
+\textbf{F1-score}: a precision és recall harmonikus közepe, amely kiegyensúlyozottan
+tükrözi mindkét szempontot.
+\begin{equation}
+  F_1 = 2 \cdot \frac{\mathrm{Precision} \times \mathrm{Recall}}{\mathrm{Precision} + \mathrm{Recall}}
+\end{equation}
+
+A recall érték tartható elsődleges metrikának, mivel egy kárfelmérési rendszernél
+kritikusabb, ha a modell kihagyja a sérült alkatrészt (alacsony recall), mint ha
+felesleges alkatrészeket is megemlít (alacsony precision).
+
+% ── 3.3.3 ───────────────────────────────────────────────────
+\subsection{Súlyossági egyezési arány}
+
+A súlyossági értékelés kizárólag azon alkatrészpárokon végzendő, amelyek mindkét
+JSON-ban szerepelnek (egyező alkatrészek). Ez biztosítja, hogy a súlyossági metrika
+független legyen az alkatrész-azonosítás hibáitól.
+
+\begin{equation}
+  \text{Severity Match Rate}
+    = \frac{\text{egyező (alkatrész + severity) párok}}
+           {\text{összes egyező alkatrész}}
+\end{equation}
+
+Csak azok az alkatrészek kerülnek a nevezőbe, amelyeknél a ground truth-ban érvényes
+súlyossági érték szerepel (azaz nem \texttt{none}). Ez kizárja az értékelésből azokat
+az eseteket, ahol az annotátor sem rendelkezett elegendő információval.
+
+% ── 3.3.4 ───────────────────────────────────────────────────
+\subsection{Költségbecslés pontossága (\textit{Cost Accuracy})}
+
+A költségbecslés pontosságának értékeléséhez a ground truth (annotátor) és a nagy
+nyelvi model rendszer által előállított \texttt{economics.estimated\_repair\_cost}
+mezők kerülnek összehasonlításra. Ez az érték az összes
+\texttt{parts.estimated\_cost\_eur} mezők összegeként adódik.
+A két érték közötti eltérést az abszolút hiba méri:
+
+\begin{equation}
+  \mathit{cost\_abs\_error} = \bigl| \mathit{AI\_cost} - \mathit{GT\_cost} \bigr|
+\end{equation}
+
+A gépjármű-kárfelmérés üzleti kontextusában kisebb eltérések (például
+50–100\,EUR nagyságrendben) elfogadhatónak tekinthetők, ezért az értékelés
+toleranciasávokon alapuló, diszkrét pontozási rendszer szerint történik.
+
+A költségpontszám (\(\mathit{score\_cost}\)) meghatározása:
+
+\begin{equation}
+  \mathit{score\_cost} =
+  \begin{cases}
+    5 & \text{ha } \mathit{abs\_error} \leq 100 \\
+    4 & \text{ha } 100 < \mathit{abs\_error} \leq 200 \\
+    3 & \text{ha } 200 < \mathit{abs\_error} \leq 800 \\
+    2 & \text{ha } 800 < \mathit{abs\_error} \leq 1000 \\
+    1 & \text{ha } \mathit{abs\_error} > 1000
+  \end{cases}
+\end{equation}
+
+Amennyiben bármelyik oldalon hiányzik a költségadat (például \texttt{null} érték vagy
+nem numerikus adat szerepel), a költségdimenzió nem értékelhető. Ilyen esetben a
+pontszám értéke \texttt{None}, és az adott dimenzió nem kerül figyelembevételre az
+összesített átlagpontszám számításakor.
+
+% ── 3.3.5 ───────────────────────────────────────────────────
+\subsection{Összesített pontszám (1–5 skála)}
+
+Az összehasonlíthatóság és az eredmények szemléletes bemutatása érdekében a 0–1
+skálás metrikákat egy 1–5 skálás pontszámrendszerre képezzük le. Az átváltás az
+alábbi küszöbértékek alapján történik:
+
+\begin{table}[ht]
+  \centering
+  \caption{Összesített pontszám – küszöbértékek}
+  \label{tab:score-thresholds}
+  \begin{tabular}{ccc}
+    \toprule
+    \textbf{Metrika értéke} (\textit{score\_overall}) &
+    \textbf{Pontszám (1–5)} & \textbf{Minősítés} \\
+    \midrule
+    $\geq 0{,}90$ & 5 & Kiváló \\
+    $\geq 0{,}70$ & 4 & Jó \\
+    $\geq 0{,}50$ & 3 & Közepes \\
+    $\geq 0{,}30$ & 2 & Gyenge \\
+    $< 0{,}30$    & 1 & Nem megfelelő \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Három részpontszám kerül kiszámításra: \textbf{score\_parts} (recall alapján),
+\textbf{score\_severity} (severity egyezési arány alapján) és
+\textbf{score\_cost} (javítási költségek egyezési aránya alapján).
+Az összesített pontszám (\textbf{score\_overall}) e három részpontszám számtani közepe,
+egészre kerekítve:
+
+\begin{equation}
+  \mathit{score\_overall}
+    = \mathrm{round}\!\left(
+        \frac{\mathit{score\_parts}
+              + \mathit{score\_severity}
+              + \mathit{score\_repair\_action}}{3}
+      \right)
+\end{equation}
+
+% ── 3.3.6 ───────────────────────────────────────────────────
+\subsection{Kiegészítő kiértékelési mezők}
+
+Az összesített metrikákon túl a kiértékelő rendszer az alábbi kiegészítő adatokat is
+rögzíti minden járműre vonatkozóan:
+
+\begin{itemize}
+  \item \textbf{matched\_parts:} Az egyező alkatrészek listája.
+  \item \textbf{missed\_parts:} A ground truth-ban szereplő, de az AI által kihagyott
+        alkatrészek listája (FN).
+  \item \textbf{extra\_parts:} Az AI által azonosított, de a ground truth-ban nem
+        szereplő alkatrészek listája (FP).
+  \item \textbf{overall\_severity\_match:} Az összesített súlyossági kategória
+        egyezése.
+  \item \textbf{repair\_action} (\texttt{replace}, \texttt{repair},
+        \texttt{repaint}\,\ldots): egyezési aránya szintén csak az egyező
+        alkatrészpárokon mérhető, a súlyossági metrikával analóg módon:
+        \begin{equation}
+          \text{Repair Action Rate}
+            = \frac{\text{egyező repair\_action értékek}}
+                   {\text{összes értékelhető egyező alkatrész}}
+        \end{equation}
+\end{itemize}
+
+Ezek az adatok lehetővé teszik a hibatípusok részletes elemzését: megállapítható, hogy
+a modell szisztematikusan kihagyja-e bizonyos alkatrészeket, vagy inkább felesleges
+elemeket azonosít. Ez a kvalitatív elemzés a kísérleti eredmények fejezetben kerül
+részletezésre.
+
+% ── 3.3.7 ───────────────────────────────────────────────────
+
+% ── 3.3.7  Járműszintű összehasonlítási séma ────────────────
+\subsection{Járműszintű összehasonlítási séma}
+
+Az összesített metrikákon túl a kiértékelő rendszer minden egyes járműhöz egy jól
+áttekinthető összehasonlítási rekordot állít elő. Ez a rekord tartalmazza az
+\texttt{aiSchema.json} és a \texttt{groundTruthSchema.json} összevetésének teljes
+eredményét, így egyetlen JSON-objektumból leolvasható az adott jármű esetében az
+LLM pontossága. A teljes példa a 3. táblázatban látható.
+
+\begin{lstlisting}[style=jsonstyle,
+                   caption={Járműszintű score JSON -- példa (1981 Porsche 928 4.5L)},
+                   label=lst:score-json]
+{
+  "vehicle_id":            "1981_PORSCHE_928_45L",
+  "gt_file":               "groundTruthSchema.json",
+  "ai_file":               "aiSchema.json",
+
+  "score_parts":           2,
+  "score_severity":        1,
+  "score_cost":            null,
+  "score_overall":         2,
+
+  "part_precision":        0.800,
+  "part_recall":           0.444,
+  "part_f1":               0.571,
+
+  "gt_part_count":         9,
+  "ai_part_count":         5,
+  "matched_part_count":    4,
+
+  "severity_match_rate":   0.25,
+  "severity_matches":      1,
+  "severity_total_compared": 4,
+
+  "gt_estimated_repair_cost":  null,
+  "ai_estimated_repair_cost":  2150.0,
+  "cost_abs_error":        null,
+  "cost_rel_error":        null,
+  "total_loss_match":      null,
+
+  "matched_parts": [
+    "front_bumper", "hood", "seat", "windshield"
+  ],
+  "missed_parts": [
+    "dashboard", "engine", "paint", "tire", "wheel_rim"
+  ],
+  "extra_parts": [
+    "rear_window"
+  ]
+}
+\end{lstlisting}
+
+Az összehasonlítási rekord legfontosabb mezőinek jelentése a következő táblázatban
+foglalható össze:
+
+\begin{longtable}{L{4.2cm} C{1.6cm} L{7.5cm}}
+  \caption{A járműszintű score JSON legrelevánabb mezői}
+  \label{tab:score-mezo} \\
+  \toprule
+  \textbf{Mező} & \textbf{Példa\-érték} & \textbf{Magyarázat} \\
+  \midrule
+  \endfirsthead
+  \toprule
+  \textbf{Mező} & \textbf{Példa\-érték} & \textbf{Magyarázat} \\
+  \midrule
+  \endhead
+  \midrule \multicolumn{3}{r}{\textit{folytatás a következő oldalon}} \\
+  \endfoot
+  \bottomrule
+  \endlastfoot
+  %
+  \texttt{score\_parts}
+    & 2
+    & Az alkatrész-azonosítás recall-alapú részpontszáma 1--5 skálán.
+      A példában az AI a ground truth 9 alkatrészéből csak 4-et talált meg (recall
+      $\approx 0{,}44$), ezért a pontszám alacsony: \textbf{2}. \\[5pt]
+  %
+  \texttt{score\_severity}
+    & 1
+    & A súlyossági értékek egyezési arányából levezetett részpontszám 1--5 skálán.
+      Az egyező 4 alkatrészből csupán 1-nél egyezett a severity
+      (25\%), ami a leggyengébb kategóriát, az \textbf{1}-es pontszámot
+      eredményezi. \\[5pt]
+  %
+  \texttt{score\_cost}
+    & \texttt{null}
+    & A javítási költség részpontszáma. \texttt{null} értéket vesz fel, ha a
+      ground truth nem tartalmaz javítási költségadatot, így ez a dimenzió
+      nem értékelhető, és az összesített átlagba sem számít bele. \\[5pt]
+  %
+  \texttt{score\_overall}
+    & 2
+    & Az összesített pontszám 1--5 skálán, az értékelhető részpontszámok
+      számtani közepeként számítva (ebben az esetben
+      $\lfloor(2 + 1) / 2\rceil = 2$). \\[5pt]
+  %
+  \texttt{gt\_part\_count}
+    & 9
+    & A ground truth által rögzített sérült alkatrészek száma -- ez a
+      referencia, amelyhez az AI kimenetét viszonyítjuk. \\[5pt]
+  %
+  \texttt{ai\_part\_count}
+    & 5
+    & Az AI által azonosított sérült alkatrészek száma.
+      Ha ez lényegesen kisebb, mint \texttt{gt\_part\_count}, az alacsony
+      recallra utal; ha lényegesen nagyobb, a modell felesleges alkatrészeket
+      is jelöl (hallucinál). \\[5pt]
+  %
+  \texttt{matched\_part\_count}
+    & 4
+    & A ground truth és az AI output közös (egyező) alkatrészeinek száma a
+      névnormalizálás után. Ez az érték képezi a precision, recall és
+      severity-egyezés számításának alapját. \\
+\end{longtable}
+
+A \texttt{matched\_parts}, \texttt{missed\_parts} és \texttt{extra\_parts} listák
+lehetővé teszik az egyedi tévesztések kvalitatív elemzését: megállapítható, hogy a
+modell szisztematikusan kihagyta-e a motorháztető alatti alkatrészeket, vagy
+jellemzően felesleges karosszériaelemeket hallucinálja. A példában az AI nem ismerte
+fel a \texttt{dashboard}, \texttt{engine}, \texttt{paint}, \texttt{tire} és
+\texttt{wheel\_rim} alkatrészeket (false negatives), ugyanakkor egy nem létező
+\texttt{rear\_window} sérülést jelölt meg (false positive).
+
+
+% ── 3.3.8 Total Loss + 3.3.9 Összefoglalás + 3.4 + 3.5 ─────
+\subsection{Total Loss döntés pontossága}
+
+A total loss döntést a GT \texttt{economics.insurer\_total\_loss} és az AI
+\texttt{economics.predicted\_total\_loss} mezők bináris egyezéseként vizsgálható.
+Ez a dimenzió különösen fontos, mert a hibák jelentős pénzügyi kockázatot hordoznak.
+A total loss értékelése bináris helyességi mutatóként (\textit{match} /
+\textit{mismatch}) kezelhető, abban az esetben, ha a ground\_truth JSON (annotátor)
+tartalmazza az értéket. Ellenkező esetben \texttt{null} érték kerül rögzítésre.
+
+% ── 3.3.8 ───────────────────────────────────────────────────
+\subsection{A metrikarendszer összefoglalása}
+
+\begin{longtable}{L{3cm}C{1.8cm}L{5cm}L{3.5cm}}
+  \caption{A metrikarendszer összefoglalása}
+  \label{tab:metrika-osszefoglalas} \\
+  \toprule
+  \textbf{Metrika} & \textbf{Skála} & \textbf{Mit mér} & \textbf{Számítja} \\
+  \midrule
+  \endfirsthead
+  \toprule
+  \textbf{Metrika} & \textbf{Skála} & \textbf{Mit mér} & \textbf{Számítja} \\
+  \midrule
+  \endhead
+  \midrule
+  \multicolumn{4}{r}{\textit{folytatás a következő oldalon}} \\
+  \endfoot
+  \bottomrule
+  \endlastfoot
+  \texttt{score\_parts}          & 1–5   & Hány GT alkatrészt talált meg az AI
+                                          & Python (recall $\to$ küszöb) \\
+  \texttt{score\_severity}       & 1–5   & Severity egyezés az egyező alkatrészeknél
+                                          & Python (match rate $\to$ küszöb) \\
+  \texttt{score\_cost}           & 1–5   & Javítási művelet egyezése
+                                          & Python (match rate $\to$ küszöb) \\
+  \texttt{score\_overall}        & 1–5   & Összesített pontszám
+                                          & Python (három részpontszám átlaga) \\
+  \texttt{part\_precision}       & 0–1   & AI pontossága – felesleges alkatrészek
+                                          & Python \\
+  \texttt{part\_recall}          & 0–1   & GT lefedettség – kihagyott alkatrészek
+                                          & Python \\
+  \texttt{part\_f1}              & 0–1   & Precision és recall harmonikus közepe
+                                          & Python \\
+  \texttt{severity\_match\_rate} & 0–1   & Nyers severity egyezési arány
+                                          & Python \\
+  \texttt{cost\_abs\_error}      & $N$   & Költségadat értékek közötti eltérés
+                                          & Python \\
+  \texttt{total\_loss\_match}    & match / mismatch
+                                          & Totálkár döntés helyessége
+                                          & Python \\
+\end{longtable}
+
+A teljes kiértékelési folyamat a normalizálástól az összesített pontszámok
+kiszámításáig a \texttt{<szkript>.py} szkript egyetlen futtatásával elvégezhető,
+és az eredmények automatikusan egy összesítő CSV-fájlba kerülnek mentésre.
+
+% ============================================================
+%  3.4  Implementáció: Python-alapú értékelő rendszer
+% ============================================================
+\section{Implementáció: Python-alapú értékelő rendszer}
+
+A kiértékelő rendszer teljes egészében Python nyelven készült, és szkript-szintű
+vezérléssel hajtja végre a feldolgozást az adatelőkészítéstől az eredmények
+vizualizációjáig. A rendszer moduláris felépítésű: minden szkript egyetlen, jól
+körülhatárolt feladatot lát el, önállóan futtatható, és biztonságosan újraindítható:
+ha egy szkript futás közben leáll, a következő futtatáskor csak a még el nem végzett
+járműveket dolgozza fel.
+
+% ── 3.4.1 ───────────────────────────────────────────────────
+
+
+% ── 3.4.2 ───────────────────────────────────────────────────
+\subsection{A feldolgozási pipeline lépései}
+
+Mielőtt az adathalmaz feldolgozását elkezdhetnénk, szükséges az adatok beszerzése
+különböző forrásokból. Az adathalmaz előállításához szükséges képek és a járművekre
+vonatkozó szöveges információk (például \texttt{damage\_report.txt} és
+\texttt{vehicle\_info.txt} fájlok) több különböző online aukciós weboldalról kerültek
+begyűjtésre a \texttt{main.py} szkript segítségével.
+
+Az adatgyűjtés során scraping technikák voltak felhasználva
+(\texttt{01\_ScrapeResults.py}), amelyek lehetővé tették a szükséges képek és leírások
+automatizált letöltését az alábbi forrásokból:
+
+\begin{itemize}
+  \item ECARsTrade
+  \item RAW2k
+  \item SCA Auction
+  \item Turners
+\end{itemize}
+
+A különböző forrásokból származó adatok eltérő formátumban álltak rendelkezésre
+(weboldalak, TXT és JSON fájlok), ezért szükség volt ezek egységesítésére és
+strukturálására. A letöltött információk alapján később ground truth JSON-fájlok
+kerültek generálásra, amelyek egyes esetekben manuálisan is ellenőrizve és javítva
+lettek.
+
+A rendszer négy egymást követő szkriptből áll. Ezek sorrendben futtatandók, és
+biztonságosan újraindíthatók, mivel minden szkript ellenőrzi, hogy az adott jármű már
+fel lett-e dolgozva.
+
+\begin{longtable}{L{3.8cm}L{4cm}L{2.5cm}L{3cm}}
+  \caption{A feldolgozási pipeline szkriptjei}
+  \label{tab:pipeline-szkriptek} \\
+  \toprule
+  \textbf{Szkript} & \textbf{Feladat} & \textbf{Bemenet} & \textbf{Kimenet} \\
+  \midrule
+  \endfirsthead
+  \toprule
+  \textbf{Szkript} & \textbf{Feladat} & \textbf{Bemenet} & \textbf{Kimenet} \\
+  \midrule
+  \endhead
+  \midrule
+  \multicolumn{4}{r}{\textit{folytatás a következő oldalon}} \\
+  \endfoot
+  \bottomrule
+  \endlastfoot
+  \texttt{02\_build\_metadata.py}
+    & Adathalmaz beolvasása, metaadat-nyilvántartás felépítése
+    & Nyers adatmappa
+    & \texttt{metadata.csv} \\[4pt]
+  \texttt{03\_analyze.py}
+    & Képek küldése AI modellnek, strukturált JSON kárjelentés generálása
+    & Képek + \texttt{metadata.csv}
+    & \texttt{aiSchema.json} (járműnként) \\[4pt]
+  \texttt{04b\_judge\_smart.py}
+    & Ground truth és AI output összehasonlítása, metrikák számítása
+    & \texttt{groundTruthSchema.json} + \texttt{aiSchema.json}
+    & score JSON + summary CSV \\[4pt]
+  \texttt{05\_results.py}
+    & Összesítő statisztikák és grafikonok generálása
+    & summary CSV
+    & PNG grafikonok + táblázatok \\
+\end{longtable}
+
+% ── 3.4.3 ───────────────────────────────────────────────────
+\subsection{Metaadat-kezelés (\texttt{02\_build\_metadata.py})}
+
+Az adatelőkészítő modul végigpásztázza az adathalmaz teljes mappastruktúráját, és
+minden járműről egy sort rögzít a \texttt{metadata.csv} fájlban.
+A beolvasott adatok a következők:
+
+\begin{itemize}
+  \item A jármű egyedi azonosítója és elérési útvonala.
+  \item A képek száma.
+  \item A \texttt{groundTruthSchema.json} és \texttt{aiSchema.json} fájlok
+        elérhetősége.
+  \item Az adatforrás neve.
+  \item A járműnévből kinyert márka, modell és listaazonosító.
+  \item A kárfelmérés kategóriája és súlyossági szintje, ha elérhető a GT-ből.
+\end{itemize}
+
+A jármű azonosítója (\texttt{vehicle\_id}) a mappanévből származik, amely gyakran
+tartalmaz \texttt{\_ID} mintára illeszkedő utótagot. A márka (\texttt{make}) mező
+kitöltése is a ground truth JSON-ból történik. A \texttt{metadata.csv} minden
+járműhöz egy sort tartalmaz, és összefogja a rendszer összes komponenséhez szükséges
+metaadatokat.
+
+% ── 3.4.4 ───────────────────────────────────────────────────
+\subsection{AI-alapú kárjelentés generálása (\texttt{03\_analyze.py})}
+
+Az elemző modul beolvassa a \texttt{metadata.csv} alapján a teszthalmazhoz tartozó
+járműveket, és minden jármű képeit elküldi a kiválasztott multimodális LLM API-nak.
+A modell strukturált JSON formátumban adja vissza a kárjelentést, amelyet a rendszer
+közvetlenül feldolgoz.
+
+A szkript tartalmaz skip-logikát is: ha egy járműhöz már létezik kimeneti fájl, azt a
+mappát kihagyja, így elkerülhető a duplikált feldolgozás. Az API válaszát minden
+esetben \texttt{aiSchema.json} névvel menti az adott jármű mappájába. A szkript a
+Google API-kvóták betartása érdekében minden feldolgozás után rövid szünetet tart. A
+modul célja, hogy teljesen automatizált módon, egységes és strukturált formában
+állítsa elő a járművek kárfelmérési adatait, amelyek a pipeline további lépéseiben
+közvetlenül feldolgozhatók, kiértékelhetők vagy riportálhatók. Ez a megközelítés
+jelentősen csökkenti a manuális annotációs igényt, miközben biztosítja az adatok
+konzisztenciáját és a feldolgozás reprodukálhatóságát.
+
+% ── 3.4.5 ───────────────────────────────────────────────────
+\subsection{Kiértékelő modul (\texttt{04b\_judge\_smart.py})}
+
+A kiértékelő modul a pipeline legösszetettebb komponense. Minden járműre elvégzi a
+normalizálást, az összehasonlítást és a metrikák kiszámítását, kizárólag Python
+kóddal, külső API-hívás nélkül. A kiértékelés során kiemelt problémát jelent, hogy az
+AI és a ground\_truth annotáció gyakran eltérő elnevezéseket használ ugyanarra az
+alkatrészre vagy sérülésre (pl.\ \texttt{left\_front\_fender} vs.\
+\texttt{front\_fender\_left}). Ezt a rendszer egy normalizáló (kanonizáló) réteggel
+kezeli.
+
+A normalizálás után a rendszer azonosítja és listázza:
+\begin{itemize}
+  \item egyező elemeket (amelyeket mindkét oldal tartalmaz),
+  \item hiányzó elemeket (ground truth-ban szerepel, AI nem találta meg),
+  \item behallucinált elemeket (AI jelzi, de ground truth-ban nincs).
+\end{itemize}
+
+A modul kimenete így nem csupán egy pontszám, hanem egy részletes, auditálható
+hibalista is, amely alapot ad a gyakori tévedések elemzéséhez (pl.\ tipikus
+panel-keverések, túlzó sérülésjelentések).
+
+A feldolgozás menete járműnként:
+
+\begin{enumerate}
+  \item \texttt{groundTruthSchema.json} és \texttt{aiSchema.json} beolvasása.
+  \item Alkatrésznevek normalizálása a \texttt{parts\_mapping.csv} szótár alapján.
+  \item Severity értékek normalizálása a beépített \texttt{SEVERITY\_MAP} alapján.
+  \item GT és AI alkatrészhalmazok összehasonlítása –
+        \textit{matched}, \textit{missed}, \textit{extra}.
+  \item Precision, Recall, F1 kiszámítása az alkatrészhalmazokból.
+  \item Severity és repair\_action egyezési arány kiszámítása az egyező párokban.
+  \item 1–5 skálás pontszámok levezetése küszöbértékek alapján.
+  \item Eredmény mentése: \texttt{\{vehicle\_id\}\_score.json} és új sor a summary
+        CSV-be.
+\end{enumerate}
+
+A modul a \texttt{--limit} paraméterrel korlátozható egy kisebb teszthalmazra, ami
+lehetővé teszi a gyors ellenőrzést a teljes futtatás előtt:
+
+\begin{lstlisting}[style=shellstyle, caption={A kiértékelő modul futtatása},
+                   label=lst:judge-run]
+# Teszteles 5 jarmuven:
+python 04b_judge_smart.py --limit 5
+
+# Teljes futtatas:
+python 04b_judge_smart.py
+\end{lstlisting}
+
+% ── 3.4.6 ───────────────────────────────────────────────────
+\subsection{Eredménygeneráló modul (\texttt{05\_results.py})}
+
+Az utolsó modul beolvassa az összes jármű pontszámát tartalmazó összesítő CSV-fájlt,
+és automatikusan generálja a dolgozatban szereplő grafikonokat és statisztikai
+táblázatokat. A következő vizualizációk kerülnek előállításra:
+
+\begin{itemize}
+  \item \textbf{Dobozdiagram (boxplot):} pontszámok eloszlása dimenziónként, egyedi
+        adatpontokkal és átlagértékekkel.
+  \item \textbf{Halmozott oszlopdiagram:} hány jármű kapott 1–5 pontszámot az egyes
+        dimenziókban.
+  \item \textbf{Átlagpontszám-diagram:} dimenziónkénti átlagok összehasonlítása.
+  \item \textbf{Összesítő statisztikai CSV:} $N$, átlag, medián, szórás, minimum és
+        maximum értékek dimenziónként.
+\end{itemize}
+
+A grafikonok automatikusan mentésre kerülnek a \texttt{graphs/} mappába PNG
+formátumban. Ez a modul biztosítja, hogy a mérési eredmények bemutatása konzisztens,
+megismételhető és gyorsan frissíthető legyen új kísérletek esetén is.
+
+% ── 3.4.7 ───────────────────────────────────────────────────
+\subsection{Használt Python könyvtárak}
+
+\begin{table}[ht]
+  \centering
+  \caption{Használt Python könyvtárak}
+  \label{tab:python-libs}
+  \begin{tabular}{ll}
+    \toprule
+    \textbf{Könyvtár} & \textbf{Felhasználás} \\
+    \midrule
+    \texttt{google-generativeai} & Gemini API-hívások – multimodális képelemzés \\
+    \texttt{pandas}              & CSV-kezelés, metaadat-nyilvántartás,
+                                   összesítő táblázatok \\
+    \texttt{time}                & Időzítés, várakozás API-hívások között \\
+    \texttt{matplotlib}          & Grafikonok és diagramok generálása \\
+    \texttt{mimetypes}           & Fájltípusok kezelése \\
+    \texttt{seaborn}             & Statisztikai vizualizációk (boxplot) \\
+    \texttt{python-dotenv}       & API-kulcsok biztonságos kezelése
+                                   \texttt{.env} fájlból \\
+    \texttt{pathlib}             & Platformfüggetlen fájlrendszer-kezelés (beépített) \\
+    \texttt{argparse}            & Parancssori argumentumok kezelése \\
+    \texttt{csv}                 & CSV-fájlok írása/olvasása \\
+    \texttt{os}                  & Fájl- és könyvtárműveletek \\
+    \texttt{json}                & JSON-fájlok olvasása és írása (beépített) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ── 3.4.8 ───────────────────────────────────────────────────
+\subsection{Konfiguráció és API-kulcsok kezelése}
+
+Az API-kulcsokat a rendszer egy \texttt{.env} fájlból olvassa be (vagy manuálisan
+megadható), amelyet a projekt gyökerében kell elhelyezni. Ez biztosítja, hogy az
+érzékeny hitelesítő adatok ne kerüljenek verziókezelésbe. Például a
+\texttt{gemini-2.5-flash} modell a következő módon inicializálható:
+
+\begin{lstlisting}[style=shellstyle, caption={API-kulcs beállítása és a Gemini
+                   kliens inicializálása}, label=lst:apikey]
+$env:GOOGLE_API_KEY="<2.5-flash kulcs>"
+\end{lstlisting}
+
+\begin{lstlisting}[language=Python, caption={Gemini kliens inicializálása Python
+                   kódban}, label=lst:geminiclient]
+client = genai.Client()
+\end{lstlisting}
+
+Majd ezt a kódban fel tudjuk használni a model meghívására, ami egy előre tervezett
+prompt alapján értékeli ki a bekapott képeket.
+
+% ── 3.4.9 ───────────────────────────────────────────────────
+\subsection{A rendszer összefoglalása}
+
+Az implementált értékelő rendszer teljesíti a kutatás által támasztott
+követelményeket: automatizált, reprodukálható, és képes több AI-modell teljesítményét
+objektívan összehasonlítani ugyanazon az adathalmazon. A gyorsítótárazás és az
+újraindíthatóság biztosítja, hogy a kísérletek megbízhatóan lezárhatók legyenek.
+A moduláris felépítés lehetővé teszi, hogy a jövőben új modellek, metrikák vagy
+adatforrások könnyen beilleszthetők legyenek a rendszerbe anélkül, hogy a meglévő
+komponenseket módosítani kellene.
+
+% ============================================================
+%  3.5  Mesterséges intelligencia használata
+% ============================================================
+\section{Mesterséges intelligencia használata}
+
+Ez a fejezet áttekintést nyújt arról, hogy a dolgozat elkészítése és a szoftver
+implementációja során milyen mesterséges intelligencia eszközök lettek használva,
+milyen célból, és milyen mértékben lettek ezek eredményei felhasználva.
+
+% ── 3.5.1 ───────────────────────────────────────────────────
+\subsection{Használt AI-eszköz}
+
+A dolgozat tervezése és implementációja során kizárólag a Claude (Anthropic) nagy
+nyelvi modell lett használva konzultációs és kódgenerálási célokra. A modell webes
+felületen (\href{https://claude.ai}{claude.ai}) keresztül volt elérhető, és az
+interakciók szöveges párbeszéd formájában zajlottak.
+
+\begin{table}[ht]
+  \centering
+  \caption{Használt AI-eszköz}
+  \label{tab:ai-eszköz}
+  \begin{tabular}{lll}
+    \toprule
+    \textbf{Eszköz} & \textbf{Fejlesztő} & \textbf{Felhasználás módja} \\
+    \midrule
+    Claude Sonnet 4.5 & Anthropic & Konzultáció, kódgenerálás, szövegezés \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+% ── 3.5.2 ───────────────────────────────────────────────────
+\subsection{A dolgozat megtervezése és elkészítése}
+
+A dolgozat tervezési folyamatában a Claude modell konzultációs partnerként volt
+használva. Az AI bevonása a következő területekre terjedt ki:
+
+\begin{itemize}
+  \item \textbf{Módszertani döntések:} az értékelési metrikarendszer felépítésekor
+        (precision, recall, F1, küszöbértékek) az AI elmagyarázta az egyes
+        megközelítések előnyeit és hátrányait; a végső döntést az alkotó hozta meg.
+  \item \textbf{Kódírás:} A rendszer implementációját elsősorban AI-segítséggel
+        generáltuk ki, amelyet átnéztünk, majd manuálisan kiegészítettünk.
+  \item \textbf{Dokumentáció-template:} A dokumentáció elkészítéséhez egy AI által
+        generált sablont használtunk fel, amely a fő fejezetek lényegét összegezte
+        dióhéjban; ezt átírtuk és kiegészítettük.
+  \item \textbf{Adatséma kialakítása:} Az adatséma kialakításánál az AI javaslatokat
+        tett a \texttt{groundTruthSchema.json} és az \texttt{aiSchema.json} struktúrájára
+        és mezőkészletére. Ezek a javaslatok minden esetben felülvizsgálatra kerültek,
+        majd a tényleges adatforrásokhoz és a feldolgozási pipeline igényeihez igazítva
+        kerültek véglegesítésre.
+\end{itemize}
+
+Sok esetben az AI által generált szöveg kiindulópontként szolgált, amelyet
+felülvizsgáltunk, a projekt konkrét körülményeihez igazítottunk, és ahol szükséges
+volt, javítottunk vagy kiegészítettünk.
+
+% ── 3.5.3 ───────────────────────────────────────────────────
+\subsection{A szoftver tervezése és implementációja}
+
+Az értékelő rendszer Python-szkriptjeinek fejlesztése során a Claude modell
+kódgenerálási és hibakeresési célokra volt használva. Az AI bevonása a következő
+komponensekre terjedt ki:
+
+\begin{itemize}
+  \item \textbf{Adatbeszerzés (scraper):} Az adatok nagy részét egy scraper szkript
+        segítségével gyűjtöttük be, amelyet AI-jal generáltattunk. Annak érdekében,
+        hogy ez konzisztens maradjon, a weboldalak struktúráját és HTML-felépítését
+        (ahonnan az adatok és képek le lettek scrapelve) beküldte az AI-nak, így az
+        azonosítani tudta a képek és az autóinformációk helyét a felületen.
+  \item \textbf{Adatelőkészítő pipeline (\texttt{02\_build\_metadata.py}):} az AI
+        generálta az alapkódot a kétféle mappastruktúra kezelésére és a
+        járműnév-elemzés reguláris kifejezéseire. A kódot a saját adathalmaz konkrét
+        elnevezési konvenciójához igazítottuk és teszteltük.
+  \item \textbf{Elemző modul (\texttt{03\_analyze.py}):} Az LLM generálta a teljes
+        feldolgozási szkriptet. A feladat-specifikációt és a
+        képkiértékelési promptot/sémaelvárásokat az alkotók fogalmazták meg; tehát a
+        Gemini-modellhez tartozó rendszerutasítás és a JSON ground truth séma megírása
+        az alkotók feladata volt, az AI pedig ezt követte a kimenet előállításakor.
+  \item \textbf{Kiértékelő modul (\texttt{04b\_judge\_smart.py}):} az AI generálta a
+        precision/recall/F1 számítás alapkódját és a küszöbérték-alapú
+        pontszámlevezetést. A normalizálási logikát (\texttt{SEVERITY\_MAP},
+        \texttt{parts\_mapping.csv}) közösen alakítottuk ki a saját adathalmaz
+        sajátosságai alapján. Ehhez szükség volt egy szkriptre, amely az összes
+        JSON-fájlt bejárta és kivette az összes egyedülálló alkatrésznevet; ennek
+        eredménye egy \texttt{unique\_parts\_normalized.csv} lett. A 2\,297 egyedi
+        elnevezés 91 kanonikus csoportba rendezéséhez az AI elkészítette a
+        szabályrendszer vázát, amelyet manuálisan ellenőriztünk és kiegészítettünk a
+        hiányzó kategóriákkal.
+  \item \textbf{Eredménygeneráló modul (\texttt{05\_results.py}):} az AI segített a
+        \texttt{matplotlib} és \texttt{seaborn} alapú vizualizációk kódjának
+        elkészítésében.
+\end{itemize}
+
+A kódgenerálás minden esetben iteratív párbeszéd formájában történt: a projekt konkrét
+mappastruktúráját, elnevezési konvencióit és a saját adathalmazunkból vett példákat
+megosztottuk az AI-jal, amely ezek alapján generálta a szkripteket. Minden szkriptet a
+saját adathalmazunkon teszteltünk, és az esetleges hibákat javítottuk.
+
+% ── 3.5.4 ───────────────────────────────────────────────────
+\subsection{Összefoglalás}
+
+Az alábbi táblázat összefoglalja, hogy a projekt egyes komponenseinél milyen arányban
+támaszkodtunk AI-segítségre, és mi volt saját munka eredménye:
+
+\begin{table}[ht]
+  \centering
+  \caption{AI-segítség és saját munka aránya komponensenként}
+  \label{tab:ai-sajat}
+  \begin{tabular}{L{4.5cm}L{4cm}L{4cm}}
+    \toprule
+    \textbf{Komponens} & \textbf{AI szerepe} & \textbf{Saját munka} \\
+    \midrule
+    Adatgyűjtés és scraping
+      & Nagyrészt
+      & Kisrészt \\
+    Adatséma tervezése
+      & Javaslatok, struktúra, konzultáció
+      & Végleges döntések, mezők meghatározása \\
+    Ground truth annotáció
+      & Nem volt bevonva
+      & Teljes egészében saját munka \\
+    Python szkriptek kódja
+      & Alapkód generálása, hibakeresés
+      & Tesztelés, igazítás, javítás \\ 
+    Normalizálási szabályok
+      & Szabályrendszer vázának elkészítése
+      & Ellenőrzés, hiányzó szabályok pótlása \\
+    Kísérletek futtatása
+      & Nem volt bevonva
+      & Teljes egészében saját munka \\
+    Eredmények értelmezése
+      & Nem volt bevonva
+      & Teljes egészében saját munka \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Összességében a mesterséges intelligencia eszközt fejlesztési asszisztensként
+alkalmaztuk a munka hatékonyabbá tételéhez. A projekt minden érdemi döntése – az
+adatstruktúra kialakítása, a módszertan megválasztása, a kísérletek megtervezése és az
+eredmények értelmezése – saját munka és önálló gondolkodás eredménye.
+
